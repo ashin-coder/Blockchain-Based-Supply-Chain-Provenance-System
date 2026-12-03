@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Supply Chain Provenance</title>
+  <style>
+    :root { --ink: #1c1b18; --muted: #6b675e; --line: #e4dfd3; --bg: #f7f5ef; --card: #fff;
+            --ok: #2b8a3e; --ok-bg: #e6f4e8; --bad: #c92a2a; --bad-bg: #fde8e8; --warn: #b35c00; --warn-bg: #fff1dc; --accent: #d9480f; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+    header { background: var(--card); border-bottom: 1px solid var(--line); padding: 12px 24px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    header b { font-size: 17px; } header .who { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+    header label { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+    main { max-width: 900px; margin: 24px auto; padding: 0 16px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
+    h2 { margin: 0 0 4px; font-size: 17px; } h3 { margin: 0 0 10px; font-size: 15px; }
+    .note { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+    input, select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; min-width: 0; }
+    button { font: 600 14px system-ui; padding: 8px 14px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; white-space: nowrap; }
+    button:disabled { opacity: .5; cursor: default; }
+    form.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 10px; }
+    form.row input, form.row select { flex: 1 1 120px; }
+    form.row .tag { flex: 0 0 112px; font-weight: 600; font-size: 14px; }
+    form.row .break { flex-basis: 100%; height: 0; }
+    .verdict { display: flex; gap: 14px; align-items: center; padding: 16px 20px; border-radius: 10px; margin-bottom: 16px; }
+    .verdict .icon { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 22px; font-weight: 700; flex: none; }
+    .verdict p { margin: 2px 0 0; color: var(--muted); }
+    .ok { background: var(--ok-bg); } .ok .icon { background: var(--ok); }
+    .bad { background: var(--bad-bg); } .bad .icon { background: var(--bad); }
+    .warn { background: var(--warn-bg); } .warn .icon { background: var(--warn); }
+    dl { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; margin: 0; }
+    dt { color: var(--muted); } dd { margin: 0; word-break: break-all; }
+    ol.timeline { list-style: none; margin: 0; padding: 0 0 0 4px; }
+    ol.timeline li { position: relative; padding: 0 0 14px 22px; border-left: 2px solid var(--line); }
+    ol.timeline li:last-child { border-color: transparent; }
+    ol.timeline li::before { content: ""; position: absolute; left: -7px; top: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--card); border: 2px solid var(--accent); }
+    .when { font-size: 12px; color: var(--muted); } .what { font-weight: 600; }
+    .pill { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 2px 8px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    td, th { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); } tr.row { cursor: pointer; } tr.row:hover td { background: var(--bg); }
+    .doc { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; font-size: 14px; }
+    .doc pre { margin: 6px 0 0; font-size: 12px; white-space: pre-wrap; color: var(--muted); }
+    .good { color: var(--ok); font-weight: 600; } .badtxt { color: var(--bad); font-weight: 600; }
+    #toast { position: fixed; bottom: 20px; right: 20px; max-width: 420px; padding: 12px 16px; border-radius: 10px; color: #fff; font-size: 14px; display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <b>Supply Chain Provenance</b>
+    <span class="note" id="conn" style="margin:0">Connecting…</span>
+    <div class="who"><label for="actor">Acting as</label><select id="actor"></select></div>
+  </header>
+
+  <main>
+    <!-- Submitting data: forms change with the selected stakeholder's role -->
+    <div class="card"><h2 id="role-title"></h2><p class="note" id="role-note"></p><div id="actions"></div></div>
+
+    <!-- Viewing data: anyone, including consumers, can verify a product -->
+    <div class="card">
+      <h2>Verify a product</h2>
+      <form class="row" id="verify-form"><input id="pid" type="number" min="1" placeholder="Product ID from the label, e.g. 1" required /><button>Verify</button></form>
+    </div>
+    <div id="result"></div>
+    <div class="card"><h3>All products on-chain</h3><div id="list"></div></div>
+  </main>
+  <div id="toast"></div>
+
+  <script src="/ethers.js"></script>
+  <script>
+    const STATUS = ["Created", "In transit", "Received", "Stored", "Delivered", "Recalled"];
+    const S = { Created: 0, InTransit: 1, Received: 2, Stored: 3, Delivered: 4, Recalled: 5 };
+    const VERB = ["Registered by producer", "Shipped", "Custody accepted", "Placed in storage", "Sold to consumer", "Recalled by regulator"];
+    const ERRORS = {
+      DuplicateBatch: "This batch ID is already registered.",
+      NotOwner: "Only the current owner can do this.",
+      NotPendingOwner: "Only the named recipient can accept this shipment.",
+      InvalidRecipient: "The recipient must be a registered distributor or retailer.",
+      InvalidStatus: "That action isn't allowed at the product's current stage.",
+      ProductNotFound: "No product with that ID.",
+      AccessControlUnauthorizedAccount: "Your role isn't allowed to do this.",
+      ProductFlagged: "A sensor flagged this product. A regulator must clear it first.",
+      InvalidTempRange: "The minimum temperature must be lower than the maximum.",
+    };
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+    let provider, sc, dep, me = null, products = [], names = {};
+    const who = (a) => names[a.toLowerCase()] || a.slice(0, 10) + "…";
+
+    async function init() {
+      dep = await (await fetch("/deployment.json")).json();
+      dep.accounts.forEach((a) => (names[a.address.toLowerCase()] = a.name));
+      provider = new ethers.JsonRpcProvider("http://127.0.0.1:8545");
+      sc = new ethers.Contract(dep.address, dep.abi, provider);
+
+      const people = dep.accounts.filter((a) => a.role !== "ADMIN");
+      $("actor").innerHTML = '<option value="">Consumer (read-only)</option>' +
+        people.map((a) => `<option value="${a.address}">${esc(a.name)} · ${a.role.toLowerCase()}</option>`).join("");
+      $("actor").onchange = () => { me = dep.accounts.find((a) => a.address === $("actor").value) || null; renderActions(); };
+      $("verify-form").onsubmit = (e) => { e.preventDefault(); verify(Number($("pid").value)); };
+      await refresh();
+      const q = new URLSearchParams(location.search).get("id");
+      if (q) verify(Number(q));
+    }
+
+    // Reload all products from the chain, then redraw everything
+    async function refresh() {
+      const n = Number(await sc.productCount());
+      products = await Promise.all(Array.from({ length: n }, (_, i) => sc.getProduct(i + 1)));
+      $("conn").textContent = `Contract ${dep.address.slice(0, 10)}… · block #${Number(await provider.send("eth_blockNumber", []))}`;
+      renderActions();
+      renderList();
+      const shown = Number($("pid").value);
+      if (shown) verify(shown);
+    }
+
+    // ---------- Submitting data (stakeholder actions) ----------
+    const opt = (list) => list.length
+      ? list.map((p) => `<option value="${p.id}">#${p.id} ${esc(p.name)} (${STATUS[Number(p.status)]})</option>`).join("")
+      : '<option value="">No products available</option>';
+    const mine = (...st) => products.filter((p) => me && p.currentOwner === me.address && st.includes(Number(p.status)));
+    const movable = (...st) => mine(...st).filter((p) => !p.flagged);
+    const field = (name, ph) => `<input name="${name}" placeholder="${ph}" required />`;
+    const num = (name, ph) => `<input name="${name}" type="number" step="0.1" placeholder="${ph}" />`;
+    const toCenti = (c) => (c === "" || c == null ? 0 : Math.round(Number(c) * 100));
+    const celsius = (v) => (Number(v) / 100).toFixed(1) + " °C";
+    const monitored = (p) => p.minTemp < p.maxTemp;
+
+    // Store a document off-chain; only the returned hash goes on-chain
+    async function saveDoc(doc) {
+      const res = await fetch("/api/docs", { method: "POST", body: JSON.stringify(doc) });
+      return (await res.json()).hash;
+    }
+
+    function form(tag, action, inner) {
+      return `<form class="row" data-action="${action}"><span class="tag">${tag}</span>${inner}<button>Submit</button></form>`;
+    }
+
+    function renderActions() {
+      const role = me ? me.role : "CONSUMER";
+      const shipTo = dep.accounts.filter((a) => (a.role === "DISTRIBUTOR" || a.role === "RETAILER") && a.address !== me?.address);
+      const ship = form("Ship", "ship",
+        `<select name="id">${opt(movable(S.Created, S.Received, S.Stored))}</select>
+         <select name="to">${shipTo.map((a) => `<option value="${a.address}">${esc(a.name)}</option>`).join("")}</select>${field("location", "Dispatch location")}`);
+      const incoming = products.filter((p) => me && p.pendingOwner === me.address && Number(p.status) === S.InTransit);
+      const receive = form("Accept shipment", "receive", `<select name="id">${opt(incoming)}</select>${field("location", "Receiving location")}`);
+      const store = form("Store", "store", `<select name="id">${opt(mine(S.Received, S.Stored))}</select>${field("location", "Storage location / conditions")}`);
+      const all = products.filter((p) => Number(p.status) !== S.Recalled);
+
+      const views = {
+        PRODUCER: ["Producer", "Register new batches and ship them. Details are stored off-chain; only their hash goes on-chain. A min/max temperature turns on sensor monitoring.",
+          form("Register", "register", `${field("name", "Product name")}${field("batch", "Batch ID")}${field("origin", "Origin")}<span class="break"></span><span class="tag"></span>${field("details", "Production details")}${num("min", "Safe min °C (optional)")}${num("max", "Safe max °C (optional)")}`) + ship],
+        DISTRIBUTOR: ["Distributor", "Accept shipments, store products and ship them on.", receive + store + ship],
+        RETAILER: ["Retailer", "Accept shipments, store products and sell to consumers.",
+          receive + store + form("Sell", "deliver", `<select name="id">${opt(movable(S.Received, S.Stored))}</select>${field("location", "Point of sale")}`) + ship],
+        REGULATOR: ["Regulator", "Certify products (certificate stored off-chain), clear sensor alerts after review, or recall unsafe products.",
+          form("Certify", "certify", `<select name="id">${opt(all)}</select>${field("cert", "Certificate details")}`) +
+          form("Clear alert", "clear", `<select name="id">${opt(products.filter((p) => p.flagged))}</select>${field("note", "Review outcome")}`) +
+          form("Recall", "recall", `<select name="id">${opt(all)}</select>${field("reason", "Reason (public)")}`)],
+        ORACLE: ["IoT sensor", "Send a temperature reading. A reading outside the product's safe range flags it automatically. The simulator script does this on a timer.",
+          form("Send reading", "reading", `<select name="id">${opt(products.filter((p) => monitored(p) && Number(p.status) < S.Delivered))}</select>${num("temp", "Temperature °C")}`)],
+        CONSUMER: ["Consumer", "Read-only. Choose a stakeholder under \"Acting as\" to submit data.", ""],
+      };
+      const [title, note, html] = views[role];
+      $("role-title").textContent = me ? `${me.name} · ${title}` : title;
+      $("role-note").textContent = note;
+      $("actions").innerHTML = html;
+      $("actions").querySelectorAll("form").forEach((f) => (f.onsubmit = submit));
+    }
+
+    async function submit(e) {
+      e.preventDefault();
+      const f = e.target, v = Object.fromEntries(new FormData(f)), btn = f.querySelector("button");
+      const c = sc.connect(await provider.getSigner(me.address));
+      const calls = {
+        register: async () => c.registerProduct(v.name, v.batch, v.origin,
+          await saveDoc({ type: "Production details", product: v.name, batch: v.batch, origin: v.origin, details: v.details, producer: me.name }),
+          toCenti(v.min), toCenti(v.max)),
+        ship: () => c.shipProduct(v.id, v.to, v.location),
+        receive: () => c.receiveProduct(v.id, v.location),
+        store: () => c.storeProduct(v.id, v.location),
+        deliver: () => c.deliverProduct(v.id, v.location),
+        certify: async () => c.certifyProduct(v.id,
+          await saveDoc({ type: "Certificate", productId: Number(v.id), certificate: v.cert, issuedBy: me.name, issuedAt: new Date().toISOString() })),
+        clear: () => c.clearFlag(v.id, v.note),
+        reading: () => (v.temp === "" ? Promise.reject(new Error("Enter a temperature.")) : c.recordSensorReading(v.id, toCenti(v.temp))),
+        recall: () => c.recallProduct(v.id, v.reason),
+      };
+      if (f.dataset.action !== "register" && !v.id) return toast("Pick a product first.", false);
+      btn.disabled = true;
+      try {
+        const rc = await (await calls[f.dataset.action]()).wait();
+        toast(`Recorded on-chain · block #${rc.blockNumber} · gas ${rc.gasUsed}`, true);
+        f.reset();
+        await refresh();
+        if (f.dataset.action === "register") verify(products.length);
+      } catch (err) {
+        toast("Rejected: " + reason(err), false);
+      }
+      btn.disabled = false;
+    }
+
+    // Turn a contract revert into a readable message
+    function reason(err) {
+      let name = err.revert?.name;
+      if (!name) { try { name = sc.interface.parseError(err.data || err.info?.error?.data)?.name; } catch {} }
+      if (!name) name = (String(err.message).match(/custom error '(\w+)/) || [])[1];
+      return ERRORS[name] || name || err.shortMessage || err.message;
+    }
+
+    function toast(msg, ok) {
+      const t = $("toast");
+      t.textContent = msg; t.style.background = ok ? "var(--ok)" : "var(--bad)"; t.style.display = "block";
+      clearTimeout(t.timer); t.timer = setTimeout(() => (t.style.display = "none"), 4500);
+    }
+
+    // ---------- Viewing data ----------
+    function renderList() {
+      if (!products.length) return ($("list").innerHTML = '<p class="note">No products yet. Act as the producer to register one.</p>');
+      $("list").innerHTML = `<table><tr><th>ID</th><th>Product</th><th>Batch</th><th>Status</th><th>Current owner</th></tr>${
+        products.slice().reverse().map((p) => `<tr class="row" onclick="verify(${p.id})"><td>#${p.id}</td><td>${esc(p.name)}</td><td>${esc(p.batchId)}</td><td><span class="pill">${STATUS[Number(p.status)]}</span></td><td>${esc(who(p.currentOwner))}</td></tr>`).join("")}</table>`;
+    }
+
+    async function verify(id) {
+      $("pid").value = id;
+      history.replaceState(null, "", "?id=" + id);
+      if (id < 1 || id > products.length) {
+        $("result").innerHTML = card("bad", "✗", "Not found on the blockchain", "No product with this ID was ever registered. It may be counterfeit.");
+        return;
+      }
+      const [p, hist, authentic, readings, certs] = await Promise.all([sc.getProduct(id), sc.getHistory(id), sc.verifyProduct(id),
+        sc.queryFilter(sc.filters.SensorReadingRecorded(id)), sc.queryFilter(sc.filters.ProductCertified(id))]);
+      const status = Number(p.status);
+      const v = status === S.Recalled ? ["bad", "!", "Recalled — do not use", esc(hist[hist.length - 1].location)]
+              : p.flagged ? ["bad", "!", "Condition alert — on hold", `A sensor reading was outside the safe range (${celsius(p.minTemp)} to ${celsius(p.maxTemp)}). A regulator must review it.`]
+              : authentic ? ["ok", "✓", "Authentic and certified", `Certified by a regulator · ${hist.length} recorded steps`]
+              : ["warn", "?", "Registered but not certified", "The journey is on-chain, but no regulator has certified it yet."];
+      $("result").innerHTML = card(...v) + `
+        <div class="card"><h3>#${id} · ${esc(p.name)}</h3><dl>
+          <dt>Batch</dt><dd>${esc(p.batchId)}</dd>
+          <dt>Origin</dt><dd>${esc(p.origin)}</dd>
+          <dt>Registered</dt><dd>${new Date(Number(p.createdAt) * 1000).toLocaleString()}</dd>
+          <dt>Producer</dt><dd>${esc(who(p.producer))}</dd>
+          <dt>Current owner</dt><dd>${esc(who(p.currentOwner))}${status === S.InTransit ? " → in transit to " + esc(who(p.pendingOwner)) : ""}</dd>
+          <dt>Status</dt><dd><span class="pill">${STATUS[status]}</span></dd>
+          <dt>Safe temperature</dt><dd>${monitored(p) ? `${celsius(p.minTemp)} to ${celsius(p.maxTemp)}` : "Not monitored"}</dd>
+        </dl></div>
+        <div class="card"><h3>Off-chain documents</h3>
+          <p class="note">Stored off-chain; the page re-hashes each one and compares it with the hash recorded on-chain.</p>
+          ${await docHtml("Production details", p.metadataHash)}
+          ${(await Promise.all(certs.map((e) => docHtml("Certificate", e.args.certificateHash)))).join("")}</div>
+        ${monitored(p) ? `<div class="card"><h3>Sensor readings (${readings.length})</h3>${readings.length
+          ? `<table><tr><th>Block</th><th>Temperature</th><th>Result</th></tr>${readings.slice(-8).reverse().map((e) =>
+              `<tr><td>#${e.blockNumber}</td><td>${celsius(e.args.temperature)}</td><td>${e.args.inRange ? '<span class="good">In range</span>' : '<span class="badtxt">Out of range</span>'}</td></tr>`).join("")}</table>`
+          : '<p class="note">No readings yet. Run the IoT simulator or act as the sensor.</p>'}</div>` : ""}
+        <div class="card"><h3>Journey</h3><ol class="timeline">${hist.map((h) => `
+          <li><div class="when">${new Date(Number(h.timestamp) * 1000).toLocaleString()}</div><div class="what">${VERB[Number(h.status)]}</div>
+          <div>${esc(who(h.actor))} · ${esc(h.location)}</div></li>`).join("")}</ol></div>`;
+    }
+
+    // Fetch an off-chain document and check it still matches its on-chain hash
+    async function docHtml(label, hash) {
+      const res = await fetch(`/api/docs/${hash}`);
+      if (!res.ok) return `<div class="doc"><b>${label}</b> · <span class="badtxt">Document not found off-chain</span><pre>${hash}</pre></div>`;
+      const text = await res.text();
+      const ok = ethers.id(text) === hash;
+      let body = text;
+      try { body = Object.entries(JSON.parse(text)).map(([k, val]) => `${k}: ${val}`).join("\n"); } catch {}
+      return `<div class="doc"><b>${label}</b> · ${ok ? '<span class="good">✓ Matches on-chain hash</span>' : '<span class="badtxt">✗ Tampered: no longer matches the on-chain hash</span>'}
+        <pre>${esc(body)}\n\non-chain hash: ${hash}</pre></div>`;
+    }
+
+    const card = (cls, icon, title, text) => `<div class="verdict ${cls}"><div class="icon">${icon}</div><div><h2>${title}</h2><p>${text}</p></div></div>`;
+
+    init().catch((e) => ($("conn").textContent = "Can't reach the blockchain. Is `npx hardhat node` running and the contract deployed? " + e.message));
+  </script>
+</body>
+</html>

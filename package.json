@@ -1,16 +1,21 @@
 {
   "name": "supply-chain-provenance",
-  "version": "0.1.0",
-  "description": "Blockchain-based supply chain provenance system (CSE 540 Project 1) - draft smart contracts",
+  "version": "1.0.0",
+  "description": "Blockchain-based supply chain provenance system (CSE 540 Project 1, Group 9)",
   "scripts": {
     "compile": "hardhat compile",
+    "test": "hardhat test",
     "node": "hardhat node",
-    "deploy:local": "hardhat run scripts/deploy.js --network localhost"
+    "deploy": "hardhat run scripts/deploy.js --network localhost",
+    "ui": "node server.js",
+    "iot": "hardhat run scripts/iot-simulator.js --network localhost"
   },
   "license": "MIT",
   "devDependencies": {
+    "@nomicfoundation/hardhat-chai-matchers": "^2.0.8",
     "@nomicfoundation/hardhat-ethers": "^3.0.8",
     "@openzeppelin/contracts": "^5.1.0",
+    "chai": "^4.5.0",
     "ethers": "^6.13.4",
     "hardhat": "^2.22.17"
   }
